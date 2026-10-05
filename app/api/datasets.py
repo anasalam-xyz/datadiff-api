@@ -1,11 +1,14 @@
 from fastapi import APIRouter, Depends, File, UploadFile
 from sqlalchemy.orm import Session
+from sqlalchemy import func, select
 
 from app.api.deps import get_actor
 from app.core.ingest import load_dataframe
 from app.crud import dataset as crud
 from app.db.session import get_db
-from app.schemas.dataset import DatasetCreate, DatasetOut, VersionOut
+from app.schemas.dataset import DatasetCreate, DatasetOut, VersionOut, LatestVersion
+from app.models.dataset import Dataset, DatasetVersion
+
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
 
@@ -49,3 +52,17 @@ def preview(dataset_id: int, version_no: int, limit: int = 50, db: Session = Dep
     df = load_dataframe(v.file_path).head(min(limit, 500))
     rows = df.astype(object).where(df.notna(), None).to_dict("records")
     return {"columns": list(df.columns), "rows": rows}
+
+def _dataset_out(db: Session, d: Dataset) -> DatasetOut:
+    out = DatasetOut.model_validate(d)
+    latest = db.scalars(
+        select(DatasetVersion)
+        .where(DatasetVersion.dataset_id == d.id)
+        .order_by(DatasetVersion.version_no.desc())
+        .limit(1)
+    ).first()
+    out.latest_version = LatestVersion.model_validate(latest) if latest else None
+    out.version_count = db.scalar(
+        select(func.count()).select_from(DatasetVersion).where(DatasetVersion.dataset_id == d.id)
+    ) or 0
+    return out

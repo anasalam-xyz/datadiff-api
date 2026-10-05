@@ -1,0 +1,44 @@
+{
+  "tampered_files": [
+    "storage\\1\\v1\\data.csv"
+  ],
+  "tampered_entries": {
+    "2": {
+      "id": 2,
+      "dataset_id": 1,
+      "seq": 2,
+      "payload": {
+        "file_name": "loans_v1.csv",
+        "file_size": 41137,
+        "row_count": 1000,
+        "version_no": 1,
+        "file_sha256": "cb5bf6a2661349fb0796e7e945b93aa19207bfd3cb27d5499c9a02806209deeb",
+        "column_count": 6
+      }
+    }
+  },
+  "deleted_entries": [
+    {
+      "id": 2,
+      "dataset_id": 1,
+      "seq": 2,
+      "entry_type": "VERSION_ADDED",
+      "version_id": 1,
+      "transformation_id": null,
+      "payload": {
+        "file_name": "loans_v1.csv",
+        "file_size": 41137,
+        "row_count": 999999,
+        "version_no": 1,
+        "file_sha256": "cb5bf6a2661349fb0796e7e945b93aa19207bfd3cb27d5499c9a02806209deeb",
+        "column_count": 6,
+        "malicious_note": "Unauthorized database record modification"
+      },
+      "actor_type": "user",
+      "actor_label": "seed_demo",
+      "created_at": "2026-10-05T11:02:49.663402+00:00",
+      "prev_hash": "87a04c8f708c142d990f1a87e2506274a3ab890e78076ff24e081a0a4aa625e4",
+      "entry_hash": "2ee05ac0c4c7861c2971884a9bf53a379ceb35543e7bb710b7f3b25184626424"
+    }
+  ]
+}

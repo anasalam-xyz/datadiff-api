@@ -2,6 +2,13 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
+class LatestVersion(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    version_no: int
+    row_count: int
+    column_count: int
+    created_at: datetime
+
 
 class DatasetCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
@@ -16,6 +23,7 @@ class DatasetOut(DatasetCreate):
     model_config = ConfigDict(from_attributes=True)
     id: int
     created_at: datetime
+    latest_version: LatestVersion | None = None
 
 
 class VersionOut(BaseModel):

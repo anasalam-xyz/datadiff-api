@@ -999,3 +999,5 @@ id,name,age,income,city,signup_date
 998,user_998,36,149137,ranchi,2024-02-11
 999,user_999,68,56483,ranchi,2024-02-11
 1000,user_1000,44,56516,pune,2024-02-11
+
+99999,Tampered Malicious Applicant,1000000
