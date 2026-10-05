@@ -1,11 +1,9 @@
 from datetime import datetime, timezone
-from pathlib import Path
-
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.hashing import GENESIS_HASH, compute_entry_hash, file_sha256
-from app.models import Dataset, DatasetVersion, PassportEntry
+from app.core.hashing import GENESIS_HASH, compute_entry_hash, sha256_hex
+from app.models import Dataset, DatasetVersion, PassportEntry, VersionFile
 
 
 def _iso(dt: datetime) -> str:
@@ -92,9 +90,15 @@ def verify_chain(db: Session, dataset_id: int) -> dict:
         select(DatasetVersion).where(DatasetVersion.dataset_id == dataset_id)
         .order_by(DatasetVersion.version_no)
     ).scalars().all()
+
+    files = db.execute(
+        select(VersionFile.version_id, VersionFile.content)
+        .where(VersionFile.version_id.in_([v.id for v in versions]))
+    ).all() if versions else []
+    hashes = {version_id: sha256_hex(content) for version_id, content in files}
+
     for v in versions:
-        p = Path(v.file_path)
-        actual = file_sha256(p) if p.exists() else None
+        actual = hashes.get(v.id)
         if actual != v.file_sha256:
             result["valid"] = False
             result["file_mismatches"].append(

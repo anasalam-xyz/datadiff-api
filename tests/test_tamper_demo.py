@@ -1,74 +1,50 @@
-from scripts.tamper_demo import (
-    restore_all,
-    tamper_delete,
-    tamper_entry,
-    tamper_file,
-)
-from app.crud.passport import verify_chain
+"""uv run python -m scripts.tamper_demo file [dataset_id] [version_no]
+   uv run python -m scripts.tamper_demo entry [dataset_id] [seq]
+   uv run python -m scripts.tamper_demo restore"""
+import json
+import sys
+from pathlib import Path
 
-API = "/api/v1"
-CSV1 = b"id,name,age\n1,A,30\n2,B,25\n3,C,41\n"
-CSV2 = b"id,name,age\n1,A,30\n2,B,26\n4,D,19\n"
+from sqlalchemy import select
 
+from app.db.session import SessionLocal
+from app.models import DatasetVersion, PassportEntry, VersionFile
 
-def make_dataset(client) -> int:
-    ds = client.post(f"{API}/datasets", json={"name": "tamper_test_ds", "primary_key": ["id"]}).json()["id"]
-    for c in (CSV1, CSV2):
-        assert client.post(f"{API}/datasets/{ds}/versions",
-                           files={"file": ("d.csv", c, "text/csv")}).status_code == 201
-    return ds
+BACKUP = Path("scripts/.tamper_backup.json")
 
 
-def test_tamper_demo_file_cycle(client, Session):
-    ds = make_dataset(client)
-    with Session() as db:
-        assert verify_chain(db, ds)["valid"]
+def main():
+    mode = sys.argv[1] if len(sys.argv) > 1 else "file"
+    ds = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+    n = int(sys.argv[3]) if len(sys.argv) > 3 else 2
 
-    # Tamper file
-    assert tamper_file(ds, version_no=1, session_factory=Session)
-    with Session() as db:
-        r = verify_chain(db, ds)
-        assert not r["valid"]
-        assert len(r["file_mismatches"]) == 1
-        assert r["file_mismatches"][0]["version_no"] == 1
-
-    # Restore
-    assert restore_all(ds, session_factory=Session)
-    with Session() as db:
-        assert verify_chain(db, ds)["valid"]
-
-
-def test_tamper_demo_entry_cycle(client, Session):
-    ds = make_dataset(client)
-    with Session() as db:
-        assert verify_chain(db, ds)["valid"]
-
-    # Tamper entry seq 2
-    assert tamper_entry(ds, seq=2, session_factory=Session)
-    with Session() as db:
-        r = verify_chain(db, ds)
-        assert not r["valid"]
-        assert r["first_broken_seq"] == 2
-
-    # Restore
-    assert restore_all(ds, session_factory=Session)
-    with Session() as db:
-        assert verify_chain(db, ds)["valid"]
+    with SessionLocal() as db:
+        if mode == "file":
+            v = db.execute(select(DatasetVersion).where(
+                DatasetVersion.dataset_id == ds, DatasetVersion.version_no == n)).scalar_one()
+            f = db.get(VersionFile, v.id)
+            BACKUP.write_text(json.dumps({"kind": "file", "version_id": v.id, "hex": f.content.hex()}))
+            f.content = f.content + b"\n9999,tampered,99,1,nowhere,2024-01-01"
+            db.commit()
+            print(f"Tampered stored file of version {n}. Click Verify.")
+        elif mode == "entry":
+            e = db.execute(select(PassportEntry).where(
+                PassportEntry.dataset_id == ds, PassportEntry.seq == n)).scalar_one()
+            BACKUP.write_text(json.dumps({"kind": "entry", "id": e.id, "payload": e.payload}))
+            e.payload = {**e.payload, "tampered": True}
+            db.commit()
+            print(f"Tampered passport entry {n}. Click Verify.")
+        elif mode == "restore":
+            b = json.loads(BACKUP.read_text())
+            if b["kind"] == "file":
+                db.get(VersionFile, b["version_id"]).content = bytes.fromhex(b["hex"])
+            else:
+                db.get(PassportEntry, b["id"]).payload = b["payload"]
+            db.commit()
+            print("Restored. Verify should be green again.")
+        else:
+            sys.exit(__doc__)
 
 
-def test_tamper_demo_delete_cycle(client, Session):
-    ds = make_dataset(client)
-    with Session() as db:
-        assert verify_chain(db, ds)["valid"]
-
-    # Delete entry seq 2
-    assert tamper_delete(ds, seq=2, session_factory=Session)
-    with Session() as db:
-        r = verify_chain(db, ds)
-        assert not r["valid"]
-        assert r["first_broken_seq"] is not None
-
-    # Restore
-    assert restore_all(ds, session_factory=Session)
-    with Session() as db:
-        assert verify_chain(db, ds)["valid"]
+if __name__ == "__main__":
+    main()

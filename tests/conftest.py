@@ -10,7 +10,6 @@ load_dotenv()
 
 import app.models  # noqa: E402,F401
 from app.core.config import get_settings  # noqa: E402
-from app.core.storage import storage  # noqa: E402
 from app.db.base import Base  # noqa: E402
 from app.db.session import get_db  # noqa: E402
 from app.main import app  # noqa: E402
@@ -42,7 +41,7 @@ def Session(engine):
 
 
 @pytest.fixture
-def client(engine, Session, tmp_path, monkeypatch):
+def client(engine, Session):
     def override():
         db = Session()
         try:
@@ -51,10 +50,9 @@ def client(engine, Session, tmp_path, monkeypatch):
             db.close()
 
     app.dependency_overrides[get_db] = override
-    monkeypatch.setattr(storage, "root", tmp_path)
     with engine.begin() as c:
-        c.execute(text("TRUNCATE passport_entries, transformations, "
-                       "dataset_versions, datasets RESTART IDENTITY CASCADE"))
+        c.execute(text("TRUNCATE passport_entries, transformations, version_files, "
+               "dataset_versions, datasets RESTART IDENTITY CASCADE"))
     c = TestClient(app)
     c.headers.update({"X-API-Key": get_settings().api_key})
     yield c

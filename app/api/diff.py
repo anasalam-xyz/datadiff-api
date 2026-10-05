@@ -2,10 +2,10 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.diff import diff_frames
-from app.core.ingest import load_dataframe
 from app.crud import dataset as crud
 from app.db.session import get_db
 from app.schemas.diff import DiffOut
+from app.crud.files import load_version_frame
 
 router = APIRouter(prefix="/datasets/{dataset_id}", tags=["diff"])
 
@@ -20,6 +20,6 @@ def diff(dataset_id: int,
     ds = crud.get_dataset(db, dataset_id)
     va = crud.get_version(db, dataset_id, from_version)
     vb = crud.get_version(db, dataset_id, to_version)
-    result = diff_frames(load_dataframe(va.file_path), load_dataframe(vb.file_path),
+    result = diff_frames(load_version_frame(db, va), load_version_frame(db, vb),
                          ds.primary_key, limit, offset)
     return DiffOut(from_version=from_version, to_version=to_version, **result)

@@ -1,22 +1,22 @@
 from pathlib import Path
 
 import pandas as pd
-
+import io
 from app.core.errors import IngestError
 
 ALLOWED_EXT = {".csv", ".json", ".jsonl"}
 
 
-def load_dataframe(path: str | Path) -> pd.DataFrame:
-    path = Path(path)
-    ext = path.suffix.lower()
+def load_dataframe_bytes(content: bytes, ext: str) -> pd.DataFrame:
+    ext = ext.lower()
     try:
+        buf = io.BytesIO(content)
         if ext == ".csv":
-            df = pd.read_csv(path)
+            df = pd.read_csv(buf)
         elif ext == ".jsonl":
-            df = pd.read_json(path, lines=True)
+            df = pd.read_json(buf, lines=True)
         elif ext == ".json":
-            df = pd.read_json(path)
+            df = pd.read_json(buf)
         else:
             raise IngestError(f"Unsupported file type '{ext}'. Use CSV, JSON or JSONL.")
     except IngestError:
@@ -25,6 +25,11 @@ def load_dataframe(path: str | Path) -> pd.DataFrame:
         raise IngestError(f"Could not parse file: {e}") from e
     df.columns = [str(c) for c in df.columns]
     return df
+
+
+def load_dataframe(path: str | Path) -> pd.DataFrame:   # kept for local scripts
+    path = Path(path)
+    return load_dataframe_bytes(path.read_bytes(), path.suffix)
 
 
 def infer_schema(df: pd.DataFrame) -> list[dict]:

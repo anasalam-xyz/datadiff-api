@@ -32,7 +32,6 @@ Examples:
 import argparse
 import json
 import os
-import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -42,10 +41,9 @@ import httpx
 from sqlalchemy import select
 
 from app.core.config import get_settings
-from app.core.storage import storage
 from app.crud.passport import verify_chain
 from app.db.session import SessionLocal
-from app.models import Dataset, DatasetVersion, PassportEntry
+from app.models import Dataset, DatasetVersion, PassportEntry, VersionFile
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -54,7 +52,7 @@ if hasattr(sys.stderr, "reconfigure"):
 
 
 def get_state_file() -> Path:
-    return Path(storage.root) / ".tamper_demo_state.json"
+    return Path(__file__).with_name(".tamper_demo_state.json")
 
 
 # Terminal styling
@@ -90,7 +88,7 @@ def load_state() -> dict[str, Any]:
             return json.loads(sf.read_text(encoding="utf-8"))
         except Exception:
             pass
-    return {"tampered_files": [], "tampered_entries": {}, "deleted_entries": []}
+    return {"tampered_files": {}, "tampered_entries": {}, "deleted_entries": []}
 
 
 def save_state(state: dict[str, Any]):
@@ -195,27 +193,21 @@ def tamper_file(dataset_id: int, version_no: int = 1, session_factory=None) -> b
             log_error(f"Version {version_no} for dataset {dataset_id} does not exist.")
             return False
 
-        file_path = Path(version.file_path)
-        if not file_path.exists():
-            log_error(f"File {file_path} not found on disk.")
+        stored_file = db.get(VersionFile, version.id)
+        if not stored_file:
+            log_error(f"Stored bytes for version {version_no} are missing.")
             return False
 
-        bak_path = file_path.with_suffix(file_path.suffix + ".tamper_bak")
-        if not bak_path.exists():
-            shutil.copyfile(file_path, bak_path)
-
-        # Append malicious tampered content
-        tamper_payload = b"\n99999,Tampered Malicious Applicant,1000000\n"
-        with open(file_path, "ab") as f:
-            f.write(tamper_payload)
-
         state = load_state()
-        if str(file_path) not in state["tampered_files"]:
-            state["tampered_files"].append(str(file_path))
+        key = str(version.id)
+        state["tampered_files"].setdefault(key, stored_file.content.hex())
+        tamper_payload = b"\n99999,Tampered Malicious Applicant,1000000\n"
+        stored_file.content += tamper_payload
         save_state(state)
+        db.commit()
 
-        log_warn(f"Tampered with stored file: {file_path}")
-        log_info(f"Appended fake record to version {version_no}. Backup saved at {bak_path.name}")
+        log_warn(f"Tampered with stored bytes for version {version_no}.")
+        log_info("Appended a fake record. Original bytes are saved for restoration.")
         return True
 
 
@@ -295,18 +287,16 @@ def restore_all(dataset_id: int, session_factory=None) -> bool:
     state = load_state()
     restored_count = 0
 
-    # 1. Restore tampered files from backup
-    storage_root = Path(storage.root)
-    for bak_path in storage_root.rglob("*.tamper_bak"):
-        orig_path = bak_path.with_suffix("")
-        shutil.copyfile(bak_path, orig_path)
-        bak_path.unlink()
-        log_success(f"Restored file {orig_path}")
-        restored_count += 1
-
-    # 2. Restore tampered database entries
+    # Restore tampered database bytes and passport entries.
     sf = session_factory or SessionLocal
     with sf() as db:
+        for version_id, content_hex in state.get("tampered_files", {}).items():
+            stored_file = db.get(VersionFile, int(version_id))
+            if stored_file:
+                stored_file.content = bytes.fromhex(content_hex)
+                restored_count += 1
+                log_success(f"Restored stored bytes for version #{version_id}")
+
         for entry_id_str, data in state.get("tampered_entries", {}).items():
             entry_id = int(entry_id_str)
             entry = db.execute(
@@ -317,7 +307,7 @@ def restore_all(dataset_id: int, session_factory=None) -> bool:
                 restored_count += 1
                 log_success(f"Restored entry #{data['seq']} payload")
 
-        # 3. Restore deleted entries
+        # Restore deleted entries.
         for d in state.get("deleted_entries", []):
             existing = db.execute(
                 select(PassportEntry).where(
@@ -367,7 +357,7 @@ def run_full_demo(dataset_id: int, api_url: str | None = None):
         return
 
     # Step 2: File Tampering
-    print(f"\n{BOLD}[DEMO STEP 2] Simulating unauthorized storage file edit...{RESET}")
+    print(f"\n{BOLD}[DEMO STEP 2] Simulating unauthorized stored byte edit...{RESET}")
     tamper_file(dataset_id, version_no=1)
     file_tamper_result = query_verify(dataset_id, api_url)
     print_verification_report(file_tamper_result, "Step 2: Verification after File Tampering")
@@ -408,7 +398,7 @@ def interactive_menu(dataset_id: int, ds_name: str, api_url: str | None = None):
         print(f" Target Dataset: {CYAN}{ds_name}{RESET} (ID: {dataset_id})")
         print("=" * 60)
         print(" [1] Verify current integrity")
-        print(" [2] Tamper stored file on disk (file mismatch)")
+        print(" [2] Tamper stored file bytes (file mismatch)")
         print(" [3] Tamper database entry payload (hash mismatch)")
         print(" [4] Delete passport entry (sequence gap / broken link)")
         print(" [5] Restore all tampered data (reset to clean state)")

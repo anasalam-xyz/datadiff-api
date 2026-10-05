@@ -1,5 +1,4 @@
-from pathlib import Path
-
+from app.models import DatasetVersion, PassportEntry, VersionFile
 from app.models import DatasetVersion, PassportEntry
 
 API = "/api/v1"
@@ -64,22 +63,33 @@ def test_modified_file_detected(client, Session):
     ds = three_versions(client)
     with Session() as db:
         v = db.query(DatasetVersion).filter_by(dataset_id=ds, version_no=1).one()
-        path = Path(v.file_path)
-    path.write_bytes(path.read_bytes() + b"9,Z,99\n")
+        f = db.get(VersionFile, v.id)
+        f.content = f.content + b"9,Z,99\n"
+        db.commit()
     r = verify(client, ds)
     assert not r["valid"]
     assert r["first_broken_seq"] is None  # the chain itself is intact
     assert r["file_mismatches"][0]["version_no"] == 1
 
 
-def test_duplicate_primary_key_rejected_and_cleaned_up(client, tmp_path):
+def test_duplicate_primary_key_rejected_and_nothing_stored(client, Session):
     ds = make_dataset(client)
     r = upload(client, ds, b"id,name\n1,A\n1,B\n")
     assert r.status_code == 422
-    assert not list(tmp_path.rglob("data.csv"))
+    with Session() as db:
+        assert db.query(DatasetVersion).count() == 0
+        assert db.query(VersionFile).count() == 0
     entries = client.get(f"{API}/datasets/{ds}/passport").json()
     assert len(entries) == 1 and verify(client, ds)["valid"]
 
+def test_deleted_file_row_reported_missing(client, Session):
+    ds = three_versions(client)
+    with Session() as db:
+        db.query(VersionFile).delete()
+        db.commit()
+    r = verify(client, ds)
+    assert not r["valid"] and len(r["file_mismatches"]) == 3
+    assert r["file_mismatches"][0]["actual"] == "FILE MISSING"
 
 def test_unsupported_file_type_rejected(client):
     ds = make_dataset(client)
